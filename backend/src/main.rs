@@ -7,7 +7,9 @@ use actix_session::{storage::CookieSessionStore, SessionMiddleware};
 use actix_web::cookie::Key;
 use actix_web::{web, App, HttpServer};
 use sqlx::PgPool;
+use fake_news_detector::FakeNewsDetector;
 use std::env;
+use std::sync::Mutex;
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -16,6 +18,14 @@ async fn main() -> std::io::Result<()> {
     let pool = PgPool::connect(&database_url)
         .await
         .expect("Failed to connect to the database");
+
+    // Load the model once; on failure the server still runs and the validity check returns 500
+    let detector = web::Data::new(
+        FakeNewsDetector::new("bert_fake_news_detector.onnx", "tokenizer.json")
+            .map(Mutex::new)
+            .map_err(|e| eprintln!("Error initializing fake news detector: {:?}", e))
+            .ok(),
+    );
 
     // Create a key for the cookie session
     let private_key = Key::generate();
@@ -29,6 +39,7 @@ async fn main() -> std::io::Result<()> {
 
         App::new()
             .app_data(web::Data::new(pool.clone()))
+            .app_data(detector.clone())
             .wrap(cors)
             .wrap(SessionMiddleware::new(
                 CookieSessionStore::default(),

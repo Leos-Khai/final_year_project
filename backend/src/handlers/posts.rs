@@ -1,4 +1,5 @@
 use crate::fake_news_detector::FakeNewsDetector;
+use std::sync::Mutex;
 use crate::models::post_model::Post;
 use actix_session::Session;
 use actix_web::{web, HttpResponse, Responder};
@@ -233,6 +234,7 @@ pub async fn like_post(
 
 pub async fn check_post_validity(
     pool: web::Data<PgPool>,
+    detector: web::Data<Option<Mutex<FakeNewsDetector>>>,
     post_id: web::Path<i32>,
 ) -> impl Responder {
     // Fetch the post by ID
@@ -244,19 +246,14 @@ pub async fn check_post_validity(
         }
     };
 
-    // Initialize the fake news detector
-    let mut detector = match FakeNewsDetector::new("bert_fake_news_detector.onnx", "tokenizer.json")
-    {
-        Ok(detector) => detector,
-        Err(e) => {
-            eprintln!("Error initializing fake news detector: {:?}", e);
-            return HttpResponse::InternalServerError()
-                .json("Error initializing fake news detector");
-        }
+    // The detector is loaded once at startup; None means the model failed to load
+    let Some(detector) = detector.get_ref() else {
+        return HttpResponse::InternalServerError().json("Error initializing fake news detector");
     };
 
     // Validate the post for fake news
-    match detector.validate_post(&post) {
+    let validation = detector.lock().unwrap().validate_post(&post);
+    match validation {
         Ok((result, fake_prob, real_prob)) => {
             println!(
                 "Fake news detection result: {}, Fake: {}, Real: {}",

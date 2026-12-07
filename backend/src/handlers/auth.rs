@@ -88,7 +88,7 @@ pub async fn login(
                 if verify(password, password_hash).unwrap() {
                     session.insert("user_id", user.user_id).unwrap();
                     session.insert("user_type", user.user_type.clone()).unwrap();
-                    println!("User logged in: {:?}", user); // Print user info on login
+                    println!("User logged in: user_id {:?}", user.user_id);
 
                     // Create a UserResponse instance
                     let user_response = UserResponse {
@@ -162,8 +162,7 @@ pub async fn reset_password(
     let token = &info.token;
     let new_password = &info.new_password;
 
-    // Log the received data
-    println!("Received reset password request: {:?}", info);
+    println!("Received reset password request");
 
     // Validate input data
     if token.is_empty() || new_password.is_empty() {

@@ -63,15 +63,15 @@ impl FakeNewsDetector {
         let probabilities = softmax(output_array);
         println!("Probabilities: {:?}", probabilities);
 
-        // Determine the predicted class and probabilities
-        let (predicted_class, fake_prob, real_prob) = if probabilities[0] > probabilities[1] {
-            ("Real News".to_string(), probabilities[1], probabilities[0])
-        } else {
-            ("Fake News".to_string(), probabilities[0], probabilities[1])
-        };
-
-        Ok((predicted_class, fake_prob, real_prob))
+        Ok(classify(&probabilities))
     }
+}
+
+/// Returns (label, fake_prob, real_prob). Label order from BERT_Training: index 0 = real ("True"), index 1 = fake.
+fn classify(probabilities: &[f32]) -> (String, f32, f32) {
+    let (real_prob, fake_prob) = (probabilities[0], probabilities[1]);
+    let label = if real_prob > fake_prob { "Real News" } else { "Fake News" };
+    (label.to_string(), fake_prob, real_prob)
 }
 
 // Softmax function to convert logits to probabilities
@@ -80,4 +80,15 @@ fn softmax(logits: &[f32]) -> Vec<f32> {
     let exps: Vec<f32> = logits.iter().map(|&x| (x - max_logit).exp()).collect();
     let sum_exps: f32 = exps.iter().sum();
     exps.iter().map(|&x| x / sum_exps).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::classify;
+
+    #[test]
+    fn classify_reports_probabilities_by_label_index() {
+        assert_eq!(classify(&[0.8, 0.2]), ("Real News".to_string(), 0.2, 0.8));
+        assert_eq!(classify(&[0.3, 0.7]), ("Fake News".to_string(), 0.7, 0.3));
+    }
 }
