@@ -1,16 +1,11 @@
 use crate::models::post_model::Post;
-use onnxruntime::environment::Environment;
-use onnxruntime::ndarray::Array2;
-use onnxruntime::session::Session;
-use onnxruntime::tensor::OrtOwnedTensor;
-use onnxruntime::GraphOptimizationLevel;
+use ort::session::{builder::GraphOptimizationLevel, Session};
+use ort::value::Tensor;
 use std::error::Error;
-use std::sync::Arc;
 use tokenizers::Tokenizer;
 
 pub struct FakeNewsDetector {
-    _environment: Arc<Environment>, // Store the environment to keep it alive
-    session: Box<Session<'static>>, // Use Box to handle lifetimes flexibly
+    session: Session,
     tokenizer: Tokenizer,
 }
 
@@ -19,35 +14,18 @@ impl FakeNewsDetector {
         model_path: &str,
         tokenizer_path: &str,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        // Initialize the ONNX Runtime environment
-        let environment = Arc::new(
-            Environment::builder()
-                .with_name("fake_news_detector")
-                .with_log_level(onnxruntime::LoggingLevel::Warning)
-                .build()?,
-        );
+        let environment = ort::init().with_name("fake_news_detector").build()?;
 
-        // Clone the environment to ensure it lives long enough
-        let environment_clone = environment.clone();
-
-        // Load the ONNX model
-        let session = environment_clone
-            .new_session_builder()?
-            .with_optimization_level(GraphOptimizationLevel::Basic)?
-            .with_model_from_file(model_path)?;
-
-        // Convert session to Box<Session<'static>>
-        let session =
-            Box::new(unsafe { std::mem::transmute::<Session<'_>, Session<'static>>(session) });
+        // The session holds its own handle to the environment, keeping it alive
+        let session = Session::builder(&environment)?
+            .with_optimization_level(GraphOptimizationLevel::Level1)
+            .map_err(ort::Error::<()>::from)?
+            .commit_from_file(model_path)?;
 
         // Load the tokenizer
         let tokenizer = Tokenizer::from_file(tokenizer_path)?;
 
-        Ok(FakeNewsDetector {
-            _environment: environment,
-            session,
-            tokenizer,
-        })
+        Ok(FakeNewsDetector { session, tokenizer })
     }
 
     pub fn validate_post(
@@ -70,20 +48,15 @@ impl FakeNewsDetector {
         let mut attention_mask_padded = attention_mask.clone();
         attention_mask_padded.resize(128, 0);
 
-        // Convert the input data to ndarray arrays
-        let input_ids_array = Array2::from_shape_vec((1, 128), input_ids_padded)?;
-        let attention_mask_array = Array2::from_shape_vec((1, 128), attention_mask_padded)?;
-
-        // Run the model
-        let outputs: Vec<OrtOwnedTensor<f32, _>> = self
+        // Run the model on [1, 128] tensors
+        let input_ids_tensor = Tensor::from_array(([1usize, 128], input_ids_padded))?;
+        let attention_mask_tensor = Tensor::from_array(([1usize, 128], attention_mask_padded))?;
+        let outputs = self
             .session
-            .run(vec![input_ids_array.into(), attention_mask_array.into()])?;
+            .run(ort::inputs![input_ids_tensor, attention_mask_tensor])?;
 
         // Process the outputs
-        let output_tensor = &outputs[0];
-        let output_array = output_tensor
-            .as_slice()
-            .ok_or("Failed to convert tensor to slice")?;
+        let (_, output_array) = outputs[0].try_extract_tensor::<f32>()?;
         println!("Logits: {:?}", output_array);
 
         // Convert logits to probabilities
